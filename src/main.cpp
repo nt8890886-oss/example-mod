@@ -2,6 +2,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include <Geode/ui/GeodeUI.hpp>
 #include <deque>
 
@@ -20,6 +21,14 @@ static int g_dead = 0;                    // nguoi choi nao sap chet
 static int g_depth = 0;                   // dang lui sau bao nhieu frame                   // so lan ket lien tiep
 static float g_deathX = 0.f;              // cho xa nhat tung chet
 
+// cube va wave/UFO bat tat rieng
+static bool supported(PlayerObject* p) {
+    bool cube = !p->m_isShip && !p->m_isBird && !p->m_isBall && !p->m_isDart &&
+        !p->m_isRobot && !p->m_isSpider && !p->m_isSwing;
+    if (cube) return Mod::get()->getSettingValue<bool>("cube");
+    return (p->m_isDart || p->m_isBird) && Mod::get()->getSettingValue<bool>("wave-ufo");
+}
+
 static bool active() {
     auto pl = PlayLayer::get();
     return pl && pl->m_isPracticeMode && Mod::get()->getSettingValue<bool>("enabled");
@@ -36,7 +45,7 @@ class $modify(GJBaseGameLayer) {
         if (!active() || g_pending || g_rewinding) return;
         auto pl = PlayLayer::get();
         auto p = pl->m_player1;
-        if (!p || !(p->m_isDart || p->m_isBird)) return;
+        if (!p || !supported(p)) return;
 
         // da vuot qua cho chet thi tinh lai tu dau
         if (p->getPositionX() > g_deathX + 30.f) g_depth = 0;
@@ -44,6 +53,15 @@ class $modify(GJBaseGameLayer) {
             g_history.push_back({cp, g_input[0], g_input[1]});
             if (g_history.size() > 240) g_history.pop_front();
         }
+    }
+};
+
+// dung nhan vat ngay khi vua chan cai chet, khong cho di xuyen
+class $modify(PlayerObject) {
+    void update(float dt) {
+        auto pl = PlayLayer::get();
+        if (g_pending && pl && (this == pl->m_player1 || this == pl->m_player2)) return;
+        PlayerObject::update(dt);
     }
 };
 
@@ -66,7 +84,7 @@ class $modify(PlayLayer) {
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (active() && object != m_anticheatSpike && player &&
-            (player->m_isDart || player->m_isBird) && !g_history.empty()) {
+            supported(player) && !g_history.empty()) {
             // chan cai chet, lui lai sau khi het khung hinh
             if (!g_pending) ++g_blocked;
             if (!g_pending) g_dead = player == m_player2 ? 1 : 0;
@@ -76,9 +94,23 @@ class $modify(PlayLayer) {
         PlayLayer::destroyPlayer(player, object);
     }
 
+    // xoay hinh cube lien tuc (chi la hinh anh, khong doi va cham)
+    void spinCube(PlayerObject* p, float dt) {
+        if (!p || !p->m_mainLayer) return;
+        bool cube = !p->m_isShip && !p->m_isBird && !p->m_isBall && !p->m_isDart &&
+            !p->m_isRobot && !p->m_isSpider && !p->m_isSwing;
+        if (cube && Mod::get()->getSettingValue<bool>("cube-spin")) {
+            p->m_mainLayer->setRotation(p->m_mainLayer->getRotation() + 360.f * dt);
+        } else {
+            p->m_mainLayer->setRotation(0.f);
+        }
+    }
+
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         this->showStatus();
+        this->spinCube(m_player1, dt);
+        this->spinCube(m_player2, dt);
         if (!g_pending) return;
         g_pending = false;
         if (g_history.empty()) return;
