@@ -1,37 +1,22 @@
 workflows:
-  ios-geode:
-    name: Build Geode iOS
+  geode-ios:
+    name: Geode iOS
     instance_type: mac_mini_m2
-    max_build_duration: 60
+    max_build_duration: 30
     environment:
-      xcode: latest
+      xcode: 16.4
     scripts:
-      - name: Install Ninja and Geode CLI
+      - name: Build mod
         script: |
           set -e
-          brew list ninja >/dev/null 2>&1 || brew install ninja
-          curl -fL -o /tmp/cli.zip https://github.com/geode-sdk/cli/releases/download/v4.0.2/geode-cli-v4.0.2-mac.zip
-          unzip -o /tmp/cli.zip -d "$HOME/geode-cli"
-          chmod +x "$HOME/geode-cli/geode"
-          echo "PATH=$HOME/geode-cli:$PATH" >> "$CM_ENV"
-      - name: Install Geode SDK 6.1.0 (iOS)
-        script: |
-          set -e
-          mkdir -p "$HOME/gd/geode/mods"
-          geode profile add --name Codemagic "$HOME/gd/GeometryDash.exe" win
-          geode sdk install "$HOME/geode-sdk"
+          brew install geode-sdk/geode/geode-cli
+          which cmake || brew install cmake
+          git clone --branch v6.1.0 https://github.com/geode-sdk/geode "$HOME/geode-sdk"
           export GEODE_SDK="$HOME/geode-sdk"
-          geode sdk update 6.1.0
-          geode sdk install-binaries --platform ios --version 6.1.0
-          echo "GEODE_SDK=$GEODE_SDK" >> "$CM_ENV"
-      - name: Build
-        script: |
-          set -e
-          cmake -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DGEODE_TARGET_PLATFORM=iOS \
-            -DGEODE_DONT_INSTALL_MODS=ON
-          cmake --build build --config Release --parallel
+          mkdir -p "$HOME/gd-profile/geode/mods"
+          geode profile add --name ci "$HOME/gd-profile/GeometryDash.exe" win
+          geode sdk install-binaries --platform ios
+          cmake -B build -DCMAKE_SYSTEM_NAME=iOS -DGEODE_TARGET_PLATFORM=iOS -DCMAKE_OSX_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGEODE_DONT_INSTALL_MODS=ON
+          cmake --build build --parallel
     artifacts:
-      - build/*.geode
+      - build/**/*.geode
