@@ -1,100 +1,120 @@
-/**
- * Include the Geode headers.
- */
 #include <Geode/Geode.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/PauseLayer.hpp>
+#include <Geode/ui/GeodeUI.hpp>
+#include <deque>
 
-/**
- * Brings cocos2d and all Geode namespaces to the current scope.
- */
 using namespace geode::prelude;
 
-/**
- * `$modify` lets you extend and modify GD's classes.
- * To hook a function in Geode, simply $modify the class
- * and write a new function definition with the signature of
- * the function you want to hook.
- *
- * Here we use the overloaded `$modify` macro to set our own class name,
- * so that we can use it for button callbacks.
- *
- * Notice the header being included, you *must* include the header for
- * the class you are modifying, or you will get a compile error.
- *
- * Another way you could do this is like this:
- *
- * struct MyMenuLayer : Modify<MyMenuLayer, MenuLayer> {};
- */
-#include <Geode/modify/MenuLayer.hpp>
-class $modify(MyMenuLayer, MenuLayer) {
-	/**
-	 * Typically classes in GD are initialized using the `init` function, (though not always!),
-	 * so here we use it to add our own button to the bottom menu.
-	 *
-	 * Note that for all hooks, your signature has to *match exactly*,
-	 * `void init()` would not place a hook!
-	*/
-	bool init() {
-		/**
-		 * We call the original init function so that the
-		 * original class is properly initialized.
-		 */
-		if (!MenuLayer::init()) {
-			return false;
-		}
+static std::deque<Ref<CheckpointObject>> g_history;
+static bool g_input[2] = {false, false};  // nut dang giu trong game
+static bool g_pending = false;            // sap chet, can lui
+static bool g_rewinding = false;
+static int g_dead = 0;                    // nguoi choi nao sap chet
+static int g_fails = 0;                   // so lan ket lien tiep
+static int g_safe = 0;                    // so buoc song sot
 
-		/**
-		 * You can use methods from the `geode::log` namespace to log messages to the console,
-		 * being useful for debugging and such. See this page for more info about logging:
-		 * https://docs.geode-sdk.org/tutorials/logging
-		*/
-		log::debug("Hello from my MenuLayer::init hook! This layer has {} children.", this->getChildrenCount());
+static bool active() {
+    auto pl = PlayLayer::get();
+    return pl && pl->m_isPracticeMode && Mod::get()->getSettingValue<bool>("enabled");
+}
 
-		/**
-		 * See this page for more info about buttons
-		 * https://docs.geode-sdk.org/tutorials/buttons
-		*/
-		auto myButton = CCMenuItemSpriteExtra::create(
-			CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png"),
-			this,
-			/**
-			 * Here we use the name we set earlier for our modify class.
-			*/
-			menu_selector(MyMenuLayer::onMyButton)
-		);
+class $modify(GJBaseGameLayer) {
+    void handleButton(bool down, int button, bool isPlayer1) {
+        if (button == 1) g_input[isPlayer1 ? 0 : 1] = down;
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+    }
 
-		/**
-		 * Here we access the `bottom-menu` node by its ID, and add our button to it.
-		 * Node IDs are a Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/nodetree
-		*/
-		auto menu = this->getChildByID("bottom-menu");
-		menu->addChild(myButton);
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        if (!active() || g_pending || g_rewinding) return;
+        auto pl = PlayLayer::get();
+        auto p = pl->m_player1;
+        if (!p || !p->m_isDart) return;
 
-		/**
-		 * The `_spr` string literal operator just prefixes the string with
-		 * your mod id followed by a slash. This is good practice for setting your own node ids.
-		*/
-		myButton->setID("my-button"_spr);
+        if (++g_safe > 24) g_fails = 0;
+        if (auto cp = pl->createCheckpoint()) {
+            g_history.emplace_back(cp);
+            if (g_history.size() > 60) g_history.pop_front();
+        }
+    }
+};
 
-		/**
-		 * We update the layout of the menu to ensure that our button is properly placed.
-		 * This is yet another Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/layouts
-		*/
-		menu->updateLayout();
+class $modify(PlayLayer) {
+    void destroyPlayer(PlayerObject* player, GameObject* object) {
+        if (active() && object != m_anticheatSpike && player &&
+            player->m_isDart && !g_history.empty()) {
+            // chan cai chet, lui lai sau khi het khung hinh
+            if (!g_pending) g_dead = player == m_player2 ? 1 : 0;
+            g_pending = true;
+            return;
+        }
+        PlayLayer::destroyPlayer(player, object);
+    }
 
-		/**
-		 * We return `true` to indicate that the class was properly initialized.
-		 */
-		return true;
-	}
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+        if (!g_pending) return;
+        g_pending = false;
+        if (g_history.empty()) return;
 
-	/**
-	 * This is the callback function for the button we created earlier.
-	 * The signature for button callbacks must always be the same,
-	 * return type `void` and taking a `CCObject*`.
-	*/
-	void onMyButton(CCObject*) {
-		FLAlertLayer::create("Geode", "Hello from my custom mod!", "OK")->show();
-	}
+        // ket cang lau thi lui cang xa
+        int back = Mod::get()->getSettingValue<int64_t>("backstep") + g_fails / 2;
+        ++g_fails;
+        g_safe = 0;
+        while (back-- > 1 && g_history.size() > 1) g_history.pop_back();
+        Ref<CheckpointObject> cp = g_history.back();
+
+        // doi trang thai nut: dang tha thi giu, dang giu thi tha
+        bool p1 = g_input[0];
+        bool p2 = g_input[1];
+        if (g_dead == 0) p1 = !p1; else p2 = !p2;
+        g_rewinding = true;
+        this->storeCheckpoint(cp);
+        this->resetLevel();
+        this->removeCheckpoint(false);
+        this->handleButton(p1, 1, true);
+        if (m_gameState.m_isDualMode) this->handleButton(p2, 1, false);
+        g_rewinding = false;
+    }
+
+    void resetLevel() {
+        if (!g_rewinding) {
+            g_history.clear();
+            g_input[0] = g_input[1] = false;
+            g_pending = false;
+            g_fails = g_safe = 0;
+        }
+        PlayLayer::resetLevel();
+    }
+
+    void onQuit() {
+        g_history.clear();
+        g_pending = false;
+        PlayLayer::onQuit();
+    }
+};
+
+// nut FD trong man hinh tam dung
+class $modify(FlipPauseLayer, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        auto menu = CCMenu::create();
+        menu->setPosition({0.f, 0.f});
+
+        auto sprite = ButtonSprite::create("FD");
+        sprite->setScale(0.6f);
+        auto button = CCMenuItemSpriteExtra::create(
+            sprite, this, menu_selector(FlipPauseLayer::onFlipSettings)
+        );
+        button->setPosition({winSize.width - 40.f, winSize.height * 0.32f});
+        menu->addChild(button);
+        this->addChild(menu, 10);
+    }
+
+    void onFlipSettings(CCObject*) {
+        openSettingsPopup(Mod::get());
+    }
 };
