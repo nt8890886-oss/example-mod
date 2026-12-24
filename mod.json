@@ -1,17 +1,13 @@
 {
-	"geode": "$GEODE_VERSION",
-	"gd": {
-		"win": "2.2081",
-		"android": "2.2081",
-		"mac": "2.2081",
-		"ios": "2.2081"
-	},
-	"id": "$MOD_ID",
-	"name": "$MOD_NAME",
-	"version": "$MOD_VERSION",
-	"developer": "$MOD_DEVELOPER",
-	"description": "$MOD_DESCRIPTION",
-	"dependencies": {
-		"geode.node-ids": ">=v1.23.3"
-	}
+  "geode": "6.1.0",
+  "gd": { "ios": "2.2091" },
+  "id": "vudeptrai.flip-on-death",
+  "version": "v0.1.0",
+  "name": "Flip On Death",
+  "developer": "Vudeptrai",
+  "description": "Practice tool for wave: rewind and flip input before dying",
+  "settings": {
+    "enabled": { "type": "bool", "name": "Flip Input On Death", "default": true },
+    "backstep": { "type": "int", "name": "Backstep", "default": 1, "min": 1, "max": 20 }
+  }
 }
