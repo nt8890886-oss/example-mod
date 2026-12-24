@@ -1,0 +1,37 @@
+workflows:
+  ios-geode:
+    name: Build Geode iOS
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install Ninja and Geode CLI
+        script: |
+          set -e
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          curl -fL -o /tmp/cli.zip https://github.com/geode-sdk/cli/releases/download/v4.0.2/geode-cli-v4.0.2-mac.zip
+          unzip -o /tmp/cli.zip -d "$HOME/geode-cli"
+          chmod +x "$HOME/geode-cli/geode"
+          echo "PATH=$HOME/geode-cli:$PATH" >> "$CM_ENV"
+      - name: Install Geode SDK 6.1.0 (iOS)
+        script: |
+          set -e
+          mkdir -p "$HOME/gd/geode/mods"
+          geode profile add --name Codemagic "$HOME/gd/GeometryDash.exe" win
+          geode sdk install "$HOME/geode-sdk"
+          export GEODE_SDK="$HOME/geode-sdk"
+          geode sdk update 6.1.0
+          geode sdk install-binaries --platform ios --version 6.1.0
+          echo "GEODE_SDK=$GEODE_SDK" >> "$CM_ENV"
+      - name: Build
+        script: |
+          set -e
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DGEODE_TARGET_PLATFORM=iOS \
+            -DGEODE_DONT_INSTALL_MODS=ON
+          cmake --build build --config Release --parallel
+    artifacts:
+      - build/*.geode
