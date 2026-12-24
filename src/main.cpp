@@ -7,13 +7,18 @@
 
 using namespace geode::prelude;
 
-static std::deque<Ref<CheckpointObject>> g_history;
+struct Frame {
+    Ref<CheckpointObject> cp;
+    bool p1, p2;   // nut dang giu tai frame do
+};
+static std::deque<Frame> g_history;
 static bool g_input[2] = {false, false};  // nut dang giu trong game
 static bool g_pending = false;            // sap chet, can lui
 static bool g_rewinding = false;
+static int g_blocked = 0;                 // so lan da chan chet
 static int g_dead = 0;                    // nguoi choi nao sap chet
-static int g_fails = 0;                   // so lan ket lien tiep
-static int g_safe = 0;                    // so buoc song sot
+static int g_depth = 0;                   // dang lui sau bao nhieu frame                   // so lan ket lien tiep
+static float g_deathX = 0.f;              // cho xa nhat tung chet
 
 static bool active() {
     auto pl = PlayLayer::get();
@@ -31,21 +36,39 @@ class $modify(GJBaseGameLayer) {
         if (!active() || g_pending || g_rewinding) return;
         auto pl = PlayLayer::get();
         auto p = pl->m_player1;
-        if (!p || !p->m_isDart) return;
+        if (!p || !(p->m_isDart || p->m_isBird)) return;
 
-        if (++g_safe > 24) g_fails = 0;
+        // da vuot qua cho chet thi tinh lai tu dau
+        if (p->getPositionX() > g_deathX + 30.f) g_depth = 0;
         if (auto cp = pl->createCheckpoint()) {
-            g_history.emplace_back(cp);
-            if (g_history.size() > 60) g_history.pop_front();
+            g_history.push_back({cp, g_input[0], g_input[1]});
+            if (g_history.size() > 240) g_history.pop_front();
         }
     }
 };
 
 class $modify(PlayLayer) {
+    // dong chu trang thai de biet mod co chay khong
+    void showStatus() {
+        auto label = static_cast<CCLabelBMFont*>(this->getChildByID("status"_spr));
+        if (!label) {
+            label = CCLabelBMFont::create("", "bigFont.fnt");
+            label->setID("status"_spr);
+            label->setScale(0.35f);
+            label->setPosition({CCDirector::sharedDirector()->getWinSize().width / 2, 20.f});
+            this->addChild(label, 1000);
+        }
+        std::string text = "FD OFF";
+        if (!m_isPracticeMode) text = "FD: hay bat Practice";
+        else if (active()) text = fmt::format("auto gap by claude AI sigma | chan {} | lui {} | luu {}", g_blocked, g_depth, g_history.size());
+        label->setString(text.c_str());
+    }
+
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (active() && object != m_anticheatSpike && player &&
-            player->m_isDart && !g_history.empty()) {
+            (player->m_isDart || player->m_isBird) && !g_history.empty()) {
             // chan cai chet, lui lai sau khi het khung hinh
+            if (!g_pending) ++g_blocked;
             if (!g_pending) g_dead = player == m_player2 ? 1 : 0;
             g_pending = true;
             return;
@@ -55,21 +78,25 @@ class $modify(PlayLayer) {
 
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
+        this->showStatus();
         if (!g_pending) return;
         g_pending = false;
         if (g_history.empty()) return;
 
-        // ket cang lau thi lui cang xa
-        int back = Mod::get()->getSettingValue<int64_t>("backstep") + g_fails / 2;
-        ++g_fails;
-        g_safe = 0;
+        // moi lan van ket thi lui them 1 frame
+        g_deathX = std::max(g_deathX, (g_dead ? m_player2 : m_player1)->getPositionX());
+        int base = Mod::get()->getSettingValue<int64_t>("backstep");
+        int back = base + g_depth;
+        g_depth = (g_depth + 1) % 120;
         while (back-- > 1 && g_history.size() > 1) g_history.pop_back();
-        Ref<CheckpointObject> cp = g_history.back();
+        Frame frame = g_history.back();
+        Ref<CheckpointObject> cp = frame.cp;
 
-        // doi trang thai nut: dang tha thi giu, dang giu thi tha
-        bool p1 = g_input[0];
-        bool p2 = g_input[1];
+        // dao nut so voi frame duoc lui ve
+        bool p1 = frame.p1;
+        bool p2 = frame.p2;
         if (g_dead == 0) p1 = !p1; else p2 = !p2;
+
         g_rewinding = true;
         this->storeCheckpoint(cp);
         this->resetLevel();
@@ -84,7 +111,8 @@ class $modify(PlayLayer) {
             g_history.clear();
             g_input[0] = g_input[1] = false;
             g_pending = false;
-            g_fails = g_safe = 0;
+            g_depth = g_blocked = 0;
+            g_deathX = 0.f;
         }
         PlayLayer::resetLevel();
     }
