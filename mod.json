@@ -5,8 +5,11 @@
   "version": "v0.1.0",
   "name": "Flip On Death",
   "developer": "Vudeptrai",
-  "description": "Practice tool for wave and UFO: rewind and flip input before dying",
+  "description": "Practice tool for cube, wave and UFO: rewind and flip input before dying",
   "settings": {
+    "cube-spin": { "type": "bool", "name": "Cube Spin", "default": false },
+    "wave-ufo": { "type": "bool", "name": "Wave / UFO", "default": true },
+    "cube": { "type": "bool", "name": "Cube", "default": false },
     "enabled": { "type": "bool", "name": "Flip Input On Death", "default": true },
     "backstep": { "type": "int", "name": "Backstep", "default": 1, "min": 1, "max": 20 }
   }
